@@ -1,0 +1,55 @@
+//@version=5
+indicator("Volume Accumulation", shorttitle="VA", overlay=false)
+
+// === Параметры ===
+maType = input.string("EMA", "Тип MA", options=["SMA", "EMA", "WMA", "VWMA"])
+maLen = input.int(14, "Длина MA", minval=1)
+showCumulative = input.bool(true, "Показывать кумулятивный объём")
+showCritical = input.bool(true, "Подсвечивать критические объёмы")
+critMult = input.float(2.0, "Множитель критического объёма", minval=1.0, step=0.1)
+
+// === Функция MA ===
+calcMA(src, len, typ) =>
+    switch typ
+        "SMA" => ta.sma(src, len)
+        "EMA" => ta.ema(src, len)
+        "WMA" => ta.wma(src, len)
+        "VWMA" => ta.vwma(src, len)
+        => ta.ema(src, len)
+
+// === Кумулятивный объём с начала сессии ===
+var float cumVol = 0.0
+if ta.change(time("D"))
+    cumVol := 0.0
+cumVol += volume
+
+// === Критические объёмы (2 std выше среднего) ===
+volAvg = ta.sma(volume, 20)
+volStd = ta.stdev(volume, 20)
+critLevel = volAvg + critMult * volStd
+isCritical = volume > critLevel
+
+// === Визуализация ===
+plot(showCumulative ? cumVol : na, color=color.new(color.blue, 0), title="Кумулятивный объём", style=plot.style_columns)
+plot(calcMA(cumVol, maLen, maType), color=color.new(color.orange, 0), title="MA кум. объёма", linewidth=2)
+
+// Критические объёмы — подсветка фона
+bgcolor(showCritical and isCritical ? color.new(color.yellow, 80) : na)
+
+// Метки на критических барах
+plotshape(showCritical and isCritical, title="Критический объём", style=shape.circle, location=location.bottom, color=color.red, size=size.tiny)
+
+// === Алерты ===
+alertcondition(isCritical, title="Критический объём", message="Объём превысил критический уровень")
+
+// === Информационная панель ===
+var table infoTable = table.new(position.top_right, 2, 4, bgcolor=color.new(color.black, 80), border_width=1)
+if barstate.islast
+    table.cell(infoTable, 0, 0, "Кум. объём", text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 1, 0, str.tostring(cumVol, "#,###"), text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 0, 1, "Средний объём", text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 1, 1, str.tostring(volAvg, "#,###"), text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 0, 2, "Крит. уровень", text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 1, 2, str.tostring(critLevel, "#,###"), text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 0, 3, "Текущий объём", text_color=color.white, text_size=size.small)
+    table.cell(infoTable, 1, 3, str.tostring(volume, "#,###"), text_color=isCritical ? color.red : color.white, text_size=size.small)

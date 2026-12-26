@@ -1,0 +1,39 @@
+//@version=5
+indicator("OBV — On-Balance Volume", shorttitle="OBV", overlay=false)
+
+// === Входные параметры ===
+len = input.int(14, "Длина EMA для сглаживания OBV", minval=1)
+showEMA = input.bool(true, "Показывать EMA OBV")
+showSignals = input.bool(true, "Показывать сигналы дивергенции")
+
+// === Расчёт OBV ===
+obv = ta.cum(math.sign(ta.change(close)) * volume)
+
+// === Сглаживание ===
+obvEMA = ta.ema(obv, len)
+
+// === Обнаружение дивергенции цены и OBV ===
+// Бычья дивергенция: цена делает новый минимум, OBV — нет
+priceLow = ta.lowest(low, 5)
+obvLow = ta.lowest(obv, 5)
+bullDiv = low <= priceLow[1] and obv > obvLow[1]
+
+// Медвежья дивергенция: цена делает новый максимум, OBV — нет
+priceHigh = ta.highest(high, 5)
+obvHigh = ta.highest(obv, 5)
+bearDiv = high >= priceHigh[1] and obv < obvHigh[1]
+
+// === Визуализация ===
+plot(obv, color=color.new(color.blue, 0), title="OBV", linewidth=2)
+plot(showEMA ? obvEMA : na, color=color.new(color.orange, 0), title="EMA OBV", linewidth=1)
+
+// Сигналы дивергенции
+plotshape(showSignals and bullDiv, title="Бычья дивергенция", style=shape.triangleup, location=location.bottom, color=color.green, size=size.small)
+plotshape(showSignals and bearDiv, title="Медвежья дивергенция", style=shape.triangledown, location=location.top, color=color.red, size=size.small)
+
+// === Алерты ===
+alertcondition(bullDiv, title="Бычья дивергенция OBV", message="OBV: бычья дивергенция — цена новый минимум, OBV растёт")
+alertcondition(bearDiv, title="Медвежья дивергенция OBV", message="OBV: медвежья дивергенция — цена новый максимум, OBV падает")
+
+// === Подсветка фона ===
+bgcolor(bullDiv ? color.new(color.green, 90) : bearDiv ? color.new(color.red, 90) : na)
