@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Карта ликвидаций — Оценка по OI</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0d1117; color: #e6edf3; font-family: -apple-system, sans-serif; }
+    .header { padding: 12px 20px; background: #161b22; border-bottom: 1px solid #30363d; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .header h1 { font-size: 18px; }
+    .controls { padding: 12px 20px; background: #161b22; border-bottom: 1px solid #30363d; display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .controls select, .controls button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+    .controls button:hover { background: #30363d; }
+    .info { padding: 8px 20px; font-size: 12px; color: #8b949e; border-bottom: 1px solid #30363d; }
+    .canvas-wrap { padding: 20px; }
+    canvas { width: 100%; max-width: 900px; height: 500px; background: #0d1117; border: 1px solid #30363d; border-radius: 8px; }
+    .legend { padding: 8px 20px; font-size: 12px; color: #8b949e; display: flex; gap: 16px; }
+    .legend span { display: flex; align-items: center; gap: 4px; }
+    .dot { width: 12px; height: 12px; border-radius: 2px; display: inline-block; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <h1>💥 Карта ликвидаций (оценка по OI)</h1>
+    <a href="index.html" style="color:#58a6ff; text-decoration:none; font-size:13px;">← Назад к терминалу</a>
+  </div>
+  <div class="controls">
+    <label>Тикер:</label>
+    <select id="symbol">
+      <option value="BTCUSDT">BTCUSDT</option>
+      <option value="ETHUSDT">ETHUSDT</option>
+      <option value="SOLUSDT">SOLUSDT</option>
+    </select>
+    <label>Плечо:</label>
+    <select id="leverage">
+      <option value="25">25x</option>
+      <option value="50">50x</option>
+      <option value="100">100x</option>
+    </select>
+    <button onclick="loadData()">Загрузить данные</button>
+  </div>
+  <div class="info" id="status">Нажмите «Загрузить данные» для расчёта карты ликвидаций.</div>
+  <div class="canvas-wrap">
+    <canvas id="liqCanvas"></canvas>
+  </div>
+  <div class="legend">
+    <span><span class="dot" style="background:#ff4444;"></span> Лонги (ликвидация при падении)</span>
+    <span><span class="dot" style="background:#44ff44;"></span> Шорты (ликвидация при росте)</span>
+    <span style="color:#ffaa00;">● Текущая цена</span>
+  </div>
+  <script>
+    async function loadData() {
+      const symbol = document.getElementById('symbol').value;
+      const lev = parseInt(document.getElementById('leverage').value);
+      const status = document.getElementById('status');
+      status.textContent = 'Загрузка данных...';
+      try {
+        // Fetch current price and OI from Binance
+        const [priceRes, oiRes] = await Promise.all([
+          fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${symbol}`),
+          fetch(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${symbol}`)
+        ]);
+        const priceData = await priceRes.json();
+        const oiData = await oiRes.json();
+        const price = parseFloat(priceData.price);
+        const oi = parseFloat(oiData.openInterest);
+        status.textContent = `Цена: $${price.toFixed(2)} | OI: ${oi.toFixed(0)} контрактов | Плечо: ${lev}x`;
+        drawMap(price, oi, lev);
+      } catch (e) {
+        status.textContent = 'Ошибка загрузки: ' + e.message;
+      }
+    }
+
+    function drawMap(price, oi, lev) {
+      const canvas = document.getElementById('liqCanvas');
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      ctx.scale(dpr, dpr);
+      const W = rect.width, H = rect.height;
+
+      ctx.fillStyle = '#0d1117';
+      ctx.fillRect(0, 0, W, H);
+
+      // Calculate liquidation levels for different entry prices
+      // Assume positions distributed around current price ±10%
+      const range = 0.15;
+      const minP = price * (1 - range);
+      const maxP = price * (1 + range);
+      const priceRange = maxP - minP;
+
+      // Long liquidations: price drops -> liq at entry * (1 - 1/lev)
+      // Short liquidations: price rises -> liq at entry * (1 + 1/lev)
+      const bars = 60;
+      const barW = W / bars;
+      const longLiq = new Array(bars).fill(0);
+      const shortLiq = new Array(bars).fill(0);
+
+      for (let i = 0; i < bars; i++) {
+        const entryPrice = minP + (i / bars) * priceRange;
+        const weight = Math.exp(-Math.pow((entryPrice - price) / (price * 0.05), 2));
+        const vol = oi * weight / bars;
+        // Long liquidation level
+        const longLiqPrice = entryPrice * (1 - 1/lev);
+        const longIdx = Math.floor((longLiqPrice - minP) / priceRange * bars);
+        if (longIdx >= 0 && longIdx < bars) longLiq[longIdx] += vol;
+        // Short liquidation level
+        const shortLiqPrice = entryPrice * (1 + 1/lev);
+        const shortIdx = Math.floor((shortLiqPrice - minP) / priceRange * bars);
+        if (shortIdx >= 0 && shortIdx < bars) shortLiq[shortIdx] += vol;
+      }
+
+      const maxVal = Math.max(...longLiq, ...shortLiq);
+
+      for (let i = 0; i < bars; i++) {
+        const x = i * barW;
+        const longH = (longLiq[i] / maxVal) * (H * 0.45);
+        const shortH = (shortLiq[i] / maxVal) * (H * 0.45);
+
+        // Longs (red, bottom)
+        ctx.fillStyle = 'rgba(255, 68, 68, 0.7)';
+        ctx.fillRect(x, H - longH, barW - 1, longH);
+
+        // Shorts (green, top)
+        ctx.fillStyle = 'rgba(68, 255, 68, 0.7)';
+        ctx.fillRect(x, 0, barW - 1, shortH);
+      }
+
+      // Price line
+      const priceIdx = (price - minP) / priceRange * bars;
+      const priceX = priceIdx * barW;
+      ctx.strokeStyle = '#ffaa00';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(priceX, 0);
+      ctx.lineTo(priceX, H);
+      ctx.stroke();
+
+      // Price labels
+      ctx.fillStyle = '#8b949e';
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'center';
+      for (let i = 0; i <= 5; i++) {
+        const p = minP + (i / 5) * priceRange;
+        const x = (i / 5) * W;
+        ctx.fillText('$' + p.toFixed(0), x, H - 4);
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      const price = parseFloat(document.getElementById('status').textContent.match(/Цена: \$([\d.]+)/)?.[1]);
+      if (price) loadData();
+    });
+  </script>
+</body>
+</html>
